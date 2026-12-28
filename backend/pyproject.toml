@@ -11,3 +11,14 @@ dependencies = [
     "dotenv>=0.9.9",
     "mysqlclient>=2.3.2",
 ]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+    "pytest-cov>=7.1.0",
+    "pytest-django>=4.14.0",
+]
+
+[tool.pytest.ini_options]
+DJANGO_SETTINGS_MODULE = "app.settings_test"
+python_files = ["tests.py", "test_*.py", "*_test.py"]
