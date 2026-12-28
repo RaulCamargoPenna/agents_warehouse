@@ -9,3 +9,11 @@ wheels/
 
 # Virtual environments
 .venv
+
+# Tests
+.pytest_cache/
+.coverage
+htmlcov/
+coverage.xml
+
+AGENTS.md

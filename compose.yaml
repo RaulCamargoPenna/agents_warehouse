@@ -3,7 +3,7 @@ services:
   db:
     image: mariadb:10.11
     restart: unless-stopped
-    ports: ["127.0.0.1:9595:9595"]
+    ports: ["127.0.0.1:9595:3306"]
     environment:
       MARIADB_USER: ${USER_DB}
       MARIADB_PASSWORD: ${PASSWORD_DB}
