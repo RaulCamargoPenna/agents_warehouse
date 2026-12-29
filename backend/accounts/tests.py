@@ -142,4 +142,185 @@ def test_me_query_count(authenticated_client, user_detail_url, django_assert_num
     with django_assert_num_queries(1):
         response = authenticated_client.get(path=user_detail_url)
     assert response.status_code == status.HTTP_200_OK
+
+@pytest.mark.django_db
+def test_register_unauthenticated(api_client, register_url, register_payload):
+    response = api_client.post(
+        path=register_url,
+        data=register_payload,
+        format='json'
+    )
     
+    assert response.status_code == status.HTTP_401_UNAUTHORIZED
+    assert 'id' not in response.data
+    assert 'username' not in response.data
+    assert 'first_name' not in response.data
+    assert 'last_name' not in response.data
+    assert 'email' not in response.data
+    assert get_user_model().objects.count() == 0
+
+@pytest.mark.django_db 
+def test_register_without_permission(api_client, user, register_url, register_payload):
+    api_client.force_authenticate(user=user)
+    response = api_client.post(
+        path=register_url,
+        data=register_payload,
+        format='json'
+    )
+    assert response.status_code == status.HTTP_403_FORBIDDEN
+    assert get_user_model().objects.filter(username=register_payload['username']).count() == 0
+    
+@pytest.mark.django_db
+def test_register_with_permission(api_client, user_with_add_permission, register_url, register_payload):
+    api_client.force_authenticate(user=user_with_add_permission)
+    response = api_client.post(
+        path=register_url,
+        data=register_payload,
+        format='json'
+    )
+    
+    assert response.status_code == status.HTTP_201_CREATED
+    
+    new_user = get_user_model().objects.get(username=register_payload['username'])
+    
+    assert new_user.check_password(register_payload['password']) 
+    assert response.data['username'] == register_payload['username']
+    assert response.data['first_name'] == register_payload['first_name']
+    assert response.data['last_name'] == register_payload['last_name']
+    assert response.data['email'] == register_payload['email']
+    assert 'password' not in response.data
+    assert 'password_confirmation' not in response.data
+
+    
+@pytest.mark.django_db
+def test_register_privilege_escalation(api_client, user_with_add_permission, register_url, register_payload, add_user_permission):
+    register_payload['is_superuser'] = True
+    register_payload['is_staff'] = True
+    register_payload['user_permissions'] = [
+        add_user_permission.pk
+    ]
+    api_client.force_authenticate(user=user_with_add_permission)
+    response = api_client.post(
+        path=register_url,
+        data=register_payload,
+        format='json'
+    )
+    
+    assert response.status_code == status.HTTP_201_CREATED
+    
+    new_user = get_user_model().objects.get(username=register_payload['username'])
+    
+    assert new_user.is_staff is False
+    assert new_user.is_superuser is False
+    assert not new_user.has_perm("auth.add_user")
+    assert not new_user.user_permissions.exists()
+    
+def test_register_with_group_permission(
+    authenticated_client, register_payload, register_url, user_with_group_permission
+    ):
+    response = authenticated_client.post(
+        path=register_url,
+        data=register_payload,
+        format='json'
+    )
+    
+    assert user_with_group_permission.groups.filter(name='TestGroup').exists()
+    assert "auth.add_user" not in user_with_group_permission.get_user_permissions()
+    assert response.status_code == status.HTTP_201_CREATED
+    assert get_user_model().objects.filter(username=register_payload['username']).exists()
+    assert not user_with_group_permission.user_permissions.exists()
+    assert "auth.add_user" in user_with_group_permission.get_group_permissions()
+    assert user_with_group_permission.has_perm("auth.add_user")
+    
+def test_register_after_group_removal(
+    authenticated_client, register_payload, register_url, user_with_group_permission, group_with_add_permission
+    ):
+    response = authenticated_client.post(
+        path=register_url,
+        data=register_payload,
+        format='json'
+    )
+    User = get_user_model()
+    
+    assert response.status_code == status.HTTP_201_CREATED
+    assert User.objects.filter(username=register_payload['username'])
+
+    user_with_group_permission.groups.remove(group_with_add_permission)
+    second_payload = {
+        **register_payload,
+        "username": "pedro",
+        "email": "pedro@example.com",
+    }
+    
+    response = authenticated_client.post(
+        path=register_url,
+        data=second_payload,
+        format='json'
+    )
+    
+    assert response.status_code == status.HTTP_403_FORBIDDEN
+    assert not User.objects.filter(username="pedro").exists()
+    
+
+def test_register_after_group_permission_removal(
+    authenticated_client, register_payload, register_url, user_with_group_permission, 
+    group_with_add_permission, add_user_permission
+    ):
+    response = authenticated_client.post(
+        path=register_url,
+        data=register_payload,
+        format='json'
+    )
+    User = get_user_model()
+    
+    assert response.status_code == status.HTTP_201_CREATED
+    assert User.objects.filter(username=register_payload['username'])
+    assert user_with_group_permission.groups.filter(name='TestGroup').exists()
+
+    group_with_add_permission.permissions.remove(add_user_permission)
+    second_payload = {
+        **register_payload,
+        "username": "pedro",
+        "email": "pedro@example.com",
+    }
+    
+    response = authenticated_client.post(
+        path=register_url,
+        data=second_payload,
+        format='json'
+    )
+    
+    assert response.status_code == status.HTTP_403_FORBIDDEN
+    assert not User.objects.filter(username="pedro").exists()
+    assert user_with_group_permission.groups.filter(pk=group_with_add_permission.pk).exists()
+    
+def test_register_with_direct_permission_after_group_removal(
+    authenticated_client, register_payload, register_url, user_with_group_permission, 
+    user_with_add_permission, group_with_add_permission
+    ):
+    response = authenticated_client.post(
+        path=register_url,
+        data=register_payload,
+        format='json'
+    )
+    User = get_user_model()
+    
+    assert response.status_code == status.HTTP_201_CREATED
+    assert User.objects.filter(username=register_payload['username'])
+    assert user_with_group_permission.groups.filter(pk=group_with_add_permission.pk).exists()
+
+    user_with_add_permission.groups.remove(group_with_add_permission)
+    second_payload = {
+        **register_payload,
+        "username": "pedro",
+        "email": "pedro@example.com",
+    }
+    
+    response = authenticated_client.post(
+        path=register_url,
+        data=second_payload,
+        format='json'
+    )
+    
+    assert response.status_code == status.HTTP_201_CREATED
+    assert User.objects.filter(username="pedro").exists()
